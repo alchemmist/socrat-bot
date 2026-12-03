@@ -19,15 +19,16 @@ COMPOSING = ("selecting_group", "awaiting_text")
 
 
 def group_label(group):
-    return BY_KEY[group].label if group in GROUPS else "Unknown"
+    keys = (group or "").split(",")
+    return ", ".join(BY_KEY[k].label for k in keys) if all(k in GROUPS for k in keys) else "Unknown"
 
 
-def controls(identity, groups=False):
+def controls(identity, groups=False, selected=()):
     rows = (
         [
             [
                 InlineKeyboardButton(
-                    group_label(key), callback_data=f"mg:{identity}:{key}"
+                    f"{'☑' if key in selected else '☐'} {group_label(key)}", callback_data=f"mg:{identity}:{key}"
                 )
             ]
             for key in GROUPS
@@ -36,6 +37,9 @@ def controls(identity, groups=False):
         else []
     )
     rows.append([InlineKeyboardButton("Cancel", callback_data=f"mg:{identity}:cancel")])
+    if groups:
+        rows[-1] = [InlineKeyboardButton("Select", callback_data=f"mg:{identity}:select"),
+                    InlineKeyboardButton("Chanel", callback_data=f"mg:{identity}:cancel")]
     return InlineKeyboardMarkup(rows)
 
 
@@ -113,9 +117,7 @@ async def start(update, context):
         db.flush()
         identity = row.id
     response = await message.reply_text(
-        "Choose one mailing group. Then send the message text."
-        if not body
-        else "Choose one mailing group for this message.",
+        "Choose one or more mailing groups, then press Select.",
         reply_markup=controls(identity, True),
     )
     with session() as db:
@@ -136,7 +138,7 @@ async def group_callback(query, context):
     except ValueError:
         return True
     if (
-        group not in (*GROUPS, "cancel")
+        group not in (*GROUPS, "cancel", "select")
         or not query.message
         or query.message.chat_id != query.from_user.id
     ):
@@ -156,10 +158,20 @@ async def group_callback(query, context):
             state = "cancelled"
         elif row.status != "selecting_group":
             return True  # A stale/double click cannot retarget an admitted group.
+        elif group in GROUPS:
+            selected = set((row.audience_group or "").split(",")) ^ {group}
+            row.audience_group = ",".join(k for k in GROUPS if k in selected) or None
+            state = "selecting_group"
+        elif not row.audience_group:
+            selected = set()
+            state = "selecting_group"
         else:
-            row.audience_group = group
+            group = row.audience_group
             state = row.status = "group_choosing" if row.text else "awaiting_text"
-    if state == "cancelled":
+    if state == "selecting_group":
+        await edit(query, "Choose one or more mailing groups, then press Select.",
+                   reply_markup=controls(identity, True, selected))
+    elif state == "cancelled":
         await edit(query, "Mailing cancelled.")
     elif state == "awaiting_text":
         await edit(

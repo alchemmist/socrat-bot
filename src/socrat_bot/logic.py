@@ -229,6 +229,9 @@ def vpn_audience(db: Session) -> list[User]:
 
 def mailing_audience(db: Session, group: str | None) -> list[User]:
     from .mailing_compose import GROUPS
+    if group and "," in group:
+        users = {u.telegram_id: u for key in group.split(",") for u in mailing_audience(db, key)}
+        return [users[i] for i in sorted(users)]
     if group not in GROUPS:
         raise ValueError("Unknown mailing group; delivery refused")
     if group == "alerts":

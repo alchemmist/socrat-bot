@@ -71,7 +71,7 @@ async def catch_up(owner, group, n, bot):
                 .where(
                     Broadcast.chat_id == owner,
                     Broadcast.status == "sent",
-                    Broadcast.audience_group == group,
+                    ("," + Broadcast.audience_group + ",").contains(f",{group},"),
                 )
                 .group_by(Broadcast.id)
                 .order_by(func.min(BroadcastCopy.sent_at).desc(), Broadcast.id.desc())

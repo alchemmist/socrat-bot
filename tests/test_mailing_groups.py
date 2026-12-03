@@ -75,6 +75,7 @@ def seed_groups():
 def test_interest_and_disjoint_audiences(interests_store, topic):
     seed_groups()
     with database.session() as db:
+        assert [u.telegram_id for u in mailing_audience(db, "alerts,llm")] == [1, 3, 4, 6]
         assert [u.telegram_id for u in mailing_audience(db, "vpn")] == [2, 6]
         assert [u.telegram_id for u in mailing_audience(db, "llm")] == [3, 6]
         assert [u.telegram_id for u in mailing_audience(db, "alerts")] == [1, 4, 6]
@@ -106,8 +107,11 @@ def test_group_then_native_text_now_and_no_retarget_or_duplicate(
         row[0].text
         for row in msg.reply_text.call_args.kwargs["reply_markup"].inline_keyboard
     ]
-    assert labels == ["VPN", "Alerts", "LLM", "Cluster", "Cancel"]
-    q = callback(identity, "llm")
+    assert labels == ["☐ VPN", "☐ Alerts", "☐ LLM", "☐ Cluster", "Select"]
+    assert msg.reply_text.call_args.kwargs["reply_markup"].inline_keyboard[-1][1].text == "Chanel"
+    for key in ("vpn", "llm", "vpn"):
+        asyncio.run(group_callback(callback(identity, key), NS()))
+    q = callback(identity, "select")
     asyncio.run(group_callback(q, NS()))
     with database.session() as db:
         row = db.get(Broadcast, identity)
@@ -178,6 +182,7 @@ def test_scheduled_mailing_uses_saved_group_and_current_membership(
     seed_groups()
     identity, _ = draft("/mailing scheduled message")
     asyncio.run(group_callback(callback(identity, "llm"), NS()))
+    asyncio.run(group_callback(callback(identity, "select"), NS()))
     with database.session() as db:
         row = db.get(Broadcast, identity)
         row.status = "group_scheduled"
@@ -264,6 +269,7 @@ def test_populated_group_migration_keeps_every_legacy_mailing_vpn(tmp_path, back
 def test_group_statuses_are_invisible_to_legacy_vpn_only_workers(interests_store):
     identity, _ = draft("/mailing never retarget this")
     asyncio.run(group_callback(callback(identity, "llm"), NS()))
+    asyncio.run(group_callback(callback(identity, "select"), NS()))
     with database.session() as db:
         row = db.get(Broadcast, identity)
         assert row.status == "group_choosing"

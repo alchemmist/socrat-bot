@@ -394,6 +394,8 @@ def test_native_preview_separate_body(store, application):
     from unittest.mock import AsyncMock
     query = SimpleNamespace(data=f'mg:{identity}:vpn', from_user=SimpleNamespace(id=1), message=message, answer=AsyncMock(), edit_message_text=AsyncMock())
     asyncio.run(application.app.on_callback(SimpleNamespace(callback_query=query), SimpleNamespace(args=[])))
+    query.data = f"mg:{identity}:select"
+    asyncio.run(application.app.on_callback(SimpleNamespace(callback_query=query), SimpleNamespace(args=[])))
     preview = message.reply_text.call_args_list[1]
     assert preview.args == ('😀\nlink',)
     assert preview.kwargs['parse_mode'] is None
