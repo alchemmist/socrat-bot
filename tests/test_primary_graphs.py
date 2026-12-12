@@ -857,3 +857,23 @@ def test_pressed_copy_preempts_unsent_graph_then_reconciles(monkeypatch, photo):
     assert follow[2]['message_id'] == 101
     with session() as db:
         assert db.get(TelegramCard, ('graph', 1)).graph_capture == 'b' * 64
+
+
+def test_full_cache_reclaims_superseded_png_but_keeps_current_and_provenance(monkeypatch):
+    from socrat_bot import graph_jobs
+
+    monkeypatch.setattr(graph_jobs, "MAX_STORED_BYTES", 2 * len(PNG))
+    active = queue_graph(monkeypatch, key="active")
+    assert graph_jobs.finish(graph_jobs.claim(), (PNG, "a" * 64, False, "READY"))
+    old = queue_graph(monkeypatch)
+    assert graph_jobs.finish(graph_jobs.claim(), (PNG, "b" * 64, False, "READY"))
+    current = queue_graph(monkeypatch, status="resolved")
+    assert graph_jobs.finish(graph_jobs.claim(), (PNG, "c" * 64, False, "READY"))
+    with session() as db:
+        assert db.get(GraphSnapshot, active).png == PNG
+        assert db.get(GraphSnapshot, current).png == PNG
+        previous = db.get(GraphSnapshot, old)
+        assert previous.png is None
+        assert previous.render_digest == "b" * 64
+    queue_graph(monkeypatch, key="another")
+    assert not graph_jobs.finish(graph_jobs.claim(), (PNG, "d" * 64, False, "READY"))

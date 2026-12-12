@@ -14,7 +14,7 @@ import threading
 import uuid
 from datetime import UTC, timedelta
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, update
 
 from socrat_bot.db import session
 from socrat_bot.models import CardDelivery, GraphJob, GraphSnapshot, Incident, utcnow
@@ -125,6 +125,32 @@ def claim():
         return job.id, job.key, job.lease_owner, dict(job.payload)
 
 
+def reserve_png_space(db, size):
+    """Reclaim only obsolete PNG bytes under the writer lock, keeping provenance."""
+    if size > MAX_STORED_BYTES:
+        return False
+    total = db.scalar(select(func.sum(func.length(GraphSnapshot.png)))) or 0
+    needed = total + size - MAX_STORED_BYTES
+    if needed <= 0:
+        return True
+    current = select(Incident.graph_capture).where(Incident.graph_capture.is_not(None))
+    candidates = (
+        select(GraphSnapshot.id, func.length(GraphSnapshot.png))
+        .where(GraphSnapshot.png.is_not(None), GraphSnapshot.id.not_in(current))
+        .order_by(GraphSnapshot.observed_at, GraphSnapshot.id)
+    )
+    victims = []
+    for identity, length in db.execute(candidates):
+        victims.append(identity)
+        needed -= length
+        if needed <= 0:
+            db.execute(
+                update(GraphSnapshot).where(GraphSnapshot.id.in_(victims)).values(png=None)
+            )
+            return True
+    return False
+
+
 def finish(work, result):
     """Fence a result, store a bounded PNG, then dirty current delivery intents atomically."""
     from socrat_bot.escalation import enqueue_card
@@ -177,8 +203,7 @@ def finish(work, result):
         if snapshot.png is None:
             if db.bind.dialect.name == "postgresql":
                 db.execute(text("SELECT pg_advisory_xact_lock(6003092151369551945)"))
-            total = db.scalar(select(func.sum(func.length(GraphSnapshot.png)))) or 0
-            if total + len(data) > MAX_STORED_BYTES:
+            if not reserve_png_space(db, len(data)):
                 job.state, job.last_code = "failed", "STORAGE_LIMIT"
                 return False
             snapshot.png, snapshot.render_digest = data, digest
