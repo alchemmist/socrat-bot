@@ -32,6 +32,7 @@ from socrat_bot.cards import add_link as add_link
 from socrat_bot.cards import replace_spi_link as replace_spi_link
 from socrat_bot.commands import COMMANDS, command_menu_loop, sync_owner_menu
 from socrat_bot.db import init_schema, session
+from socrat_bot import wishlists
 from socrat_bot.delivery import (
     annotate_card,
     delivered_copies,
@@ -202,6 +203,7 @@ async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     arg = context.args[0] if context.args else ""
     with session() as db:
         person = ensure_user(db, user.id, user.username)
+        person.private_start_ms = person.private_start_ms or wishlists.now()
         interests = {row.topic for row in person.interests if row.enabled}
         approved = bool(person.alerts_approved)
         owner = person.role == "owner"
@@ -684,6 +686,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         with session() as db:
             person = ensure_user(db, query.from_user.id, query.from_user.username)
             changed = person.interested_in(topic) != enabled
+            if topic == "wishlists" and changed:
+                person.wishlist_since_ms = wishlists.now()
             person.set_interest(topic, enabled)
             from .logic import audit
             if changed:
@@ -1058,6 +1062,12 @@ async def lifespan(app: FastAPI):
 api = FastAPI(lifespan=lifespan)
 install(api)
 api.add_middleware(OperationalEvents, component="bot")
+
+
+@api.post("/internal/wishlists", include_in_schema=False)
+async def wishlist_event(request: Request):
+    event = wishlists.authenticate(await request.body(), request.headers.get("x-wishlist-signature", ""))
+    return await wishlists.process(event, ptb.bot if ptb else None)
 
 
 @api.get("/healthz")

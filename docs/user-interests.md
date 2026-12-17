@@ -60,3 +60,13 @@ feature toggle. Never run old source against the contracted schema.
 
 No messages are sent by migration. Acceptance must use isolated SQLite and only
 known owner test-message IDs; do not mass-edit old welcome screens or alert cards.
+
+## Wishlists
+
+`wishlists` is a private notification preference, not a bulk mailing group. The existing private `/start` handler records first observed start time; do not infer a past private start from a user row, a role, a VPN link or a username. Explicit OFF persists. Changing to ON sets a new delivery boundary. Preference changes and automatic initialization serialize on the same PostgreSQL user row. The menu alone does not grant delivery access.
+
+`POST /internal/wishlists` is service-only, outside public ingress. `X-Wishlist-Signature` is lowercase HMAC-SHA256 hex over the exact request bytes with `/run/notify/key` (at least 32 random bytes). Requests have `id` (32 lowercase hex), `subject` (64 lowercase hex), `created` and `sent` (Unix milliseconds); include both `owner` and `title` for a new gift or neither for preference initialization. Sign again on retry with fresh `sent` and the original ID and `created`. The app, not the caller, fixes the destination host and looks up the chat. The service never returns a Telegram ID.
+
+The bot alone reads `/run/notify/links.json` on every request. It must come from a trusted identity authority and be replaced atomically. Schema: `expires_ms` and `links` (an array of objects with `subject`, numeric `telegram_id`, `linked_ms` and optional attested `private_start_ms`). All times are Unix milliseconds. Subject is SHA-256 hex of UTF-8 `OIDC_ISSUER.rstrip('/') + NUL + sub` for the Wishlist provider. Supply only current verified one-to-one bindings. On relink, advance link time; on revocation remove the binding. Bound snapshot validity and refresh latency to the approved revocation window. Do not enable until an authority is available. Missing or expired files fail closed; unknown and ambiguous links skip delivery.
+
+A receipt is committed before the Telegram request. On explicit rate rejection release the receipt for retry. A confirmed duplicate succeeds without a second send. Unknown acceptance (including a crash between reservation and confirmation) returns 503 and remains fenced for investigation rather than risking duplicate Telegram messages. Receipts age out after two days, longer than the one-day event lifetime. This is not exactly-once Telegram delivery.

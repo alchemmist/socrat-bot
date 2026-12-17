@@ -30,12 +30,21 @@ class Base(DeclarativeBase):
 JSONType = JSON().with_variant(JSONB, "postgresql")
 
 
+class WishlistReceipt(Base):
+    __tablename__ = "wishlist_receipts"
+    event_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    created: Mapped[int] = mapped_column(BigInteger, index=True)
+    confirmed: Mapped[bool] = mapped_column(default=False)
+
+
 class User(Base):
     __tablename__ = "users"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)
     username: Mapped[str | None] = mapped_column(String(32), nullable=True)
     role: Mapped[str] = mapped_column(String(32))
+    private_start_ms: Mapped[int | None] = mapped_column(BigInteger, deferred=True)
+    wishlist_since_ms: Mapped[int | None] = mapped_column(BigInteger, deferred=True)
     panel_client_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     interests: Mapped[list["UserInterest"]] = relationship(
         cascade="all, delete-orphan", lazy="selectin", passive_deletes=True,
