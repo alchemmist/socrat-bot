@@ -172,6 +172,7 @@ def test_start_keeps_flags_and_renders_all_registered_topics(
         "interest:alerts:off",
         "interest:llm:on",
         "interest:cluster:on",
+        "interest:wishlists:on",
         "interest:future:off",
     ]
     with database.session() as db:
@@ -197,10 +198,14 @@ def test_users_command_lists_one_interest(interests_store):
         "users:alerts",
         "users:llm",
         "users:cluster",
+        "users:wishlists",
     ]
     q = query("users:alerts", actor=1)
     click(q)
-    assert q.edit_message_text.call_args.args[0] == "Interested in Alerts: 2\n\u2022 1\n\u2022 @ada"
+    assert (
+        q.edit_message_text.call_args.args[0]
+        == "Interested in Alerts: 2\n\u2022 1\n\u2022 @ada"
+    )
     assert "reply_markup" not in q.edit_message_text.call_args.kwargs
     q = query("users:llm", actor=1)
     click(q)
@@ -349,3 +354,66 @@ def test_populated_interests_upgrade_and_legacy_bridge(tmp_path, backend):
         assert u.interested_in("future-capability")
         assert u.interested_in_vpn and u.alerts_approved and not u.alerts_active
     engine.dispose()
+
+
+def test_wishlist_boundaries(interests_store, monkeypatch, tmp_path):
+    import hmac
+    import json
+
+    from fastapi import HTTPException
+    from telegram.error import RetryAfter, TimedOut
+
+    from socrat_bot import wishlists as w
+
+    monkeypatch.setattr(w, "ROOT", tmp_path)
+    secret = b"x" * 32
+    (tmp_path / "key").write_bytes(secret)
+    subject = "a" * 64
+    now = w.now() - 100
+    link = {"subject": subject, "telegram_id": 2, "linked_ms": now - 10}
+
+    def directory(*links):
+        (tmp_path / "links.json").write_text(
+            json.dumps({"expires_ms": now + 60000, "links": links})
+        )
+
+    directory(link)
+    bot = AsyncMock()
+    with database.session() as db:
+        ensure_user(db, 2)
+
+    def dispatch(key, **data):
+        body = json.dumps(
+            dict(id=key * 32, subject=subject, created=now, sent=w.now(), **data)
+        ).encode()
+        with pytest.raises(HTTPException):
+            w.authenticate(body, "forged")
+        event = w.authenticate(body, hmac.digest(secret, body, "sha256").hex())
+        return asyncio.run(w.process(event, bot))["status"]
+
+    assert dispatch("0") == "skipped"
+    link["private_start_ms"] = now - 1
+    directory(link, link)
+    assert dispatch("0") == "skipped"
+    directory(link)
+    assert dispatch("0") == "initialized"
+    gift = {"owner": "Alice", "title": "<Tea>"}
+    assert dispatch("1", **gift) == "sent"
+    assert dispatch("1", **gift) == "duplicate"
+    bot.send_message.assert_awaited_once()
+    assert bot.send_message.await_args.kwargs["chat_id"] == 2
+    assert "&lt;Tea&gt;" in bot.send_message.await_args.kwargs["text"]
+    bot.send_message.side_effect = RetryAfter(1)
+    with pytest.raises(HTTPException):
+        dispatch("2", **gift)
+    bot.send_message.side_effect = None
+    assert dispatch("2", **gift) == "sent"
+    bot.send_message.side_effect = TimedOut()
+    for _ in range(2):
+        with pytest.raises(HTTPException):
+            dispatch("3", **gift)
+    assert bot.send_message.await_count == 4
+    click(query("interest:wishlists:off", actor=2))
+    assert dispatch("4") == "skipped"
+    click(query("interest:wishlists:on", actor=2))
+    assert dispatch("5", **gift) == "skipped"

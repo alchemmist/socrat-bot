@@ -14,7 +14,7 @@ from .interests import BY_KEY
 from .logic import broadcast_zone, ensure_user
 from .models import Broadcast
 
-GROUPS = tuple(BY_KEY)
+GROUPS = tuple(key for key in BY_KEY if key != "wishlists")
 COMPOSING = ("selecting_group", "awaiting_text")
 
 
