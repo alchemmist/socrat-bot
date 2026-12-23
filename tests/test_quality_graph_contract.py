@@ -39,10 +39,10 @@ def test_released_compiler_and_runtime_are_upgraded_as_one_contract():
     """Prevent accidental mixing of old collectors with explicit-flow provenance."""
     config = yaml.safe_load((ROOT / 'qg.yaml').read_text())
     assert config['provider']['configuration']['runtime']['action'] == (
-        'alchemmist/quality-graph@f761872f667fac80fdb189fdb2138b21fcf3aaa6'
+        'alchemmist/quality-graph@6d7bfa5c266b4d44b21d5507e31a9ed166d6c491'
     )
     manifest = json.loads((ROOT / '.quality-graph/manifest.json').read_text())
     assert manifest['manifestVersion'] == 1
     project = (ROOT / 'pyproject.toml').read_text()
-    assert 'quality-graph-cli==0.2.8' in project
-    assert 'quality-graph-github==0.2.8' in project
+    assert 'quality-graph-cli==0.2.9' in project
+    assert 'quality-graph-github==0.2.9' in project
