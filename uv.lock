@@ -836,19 +836,19 @@ wheels = [
 
 [[package]]
 name = "quality-graph-cli"
-version = "0.2.11"
+version = "0.2.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "quality-graph-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dc/65/365d438489616eb2709e7f1b38d0e5c8ef45a00bbb39baea845a08be867d/quality_graph_cli-0.2.11.tar.gz", hash = "sha256:0fa68b62ce38462f597f86d8494f6bdcaea35ab1f4f6f5c9499eecc66ca9579f", size = 6652, upload-time = "2026-12-23T12:36:52.217Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/d2/3e102afde52f64056660ac09ac1421bb09d0f64eac7d81d771bbcd84b425/quality_graph_cli-0.2.12.tar.gz", hash = "sha256:131b329f93e80353fcf05920e6c2e41318400f747f4343404a27374aff064e43", size = 6650, upload-time = "2026-12-24T12:25:05.058Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/85/5e/425e651b4b2270cf46cdf3a86dea479cdb7c7fd0737f4285f59eeccedef9/quality_graph_cli-0.2.11-py3-none-any.whl", hash = "sha256:ca70b8a0224262aa254f33899f004bf040e9940420416a69f417a510e9ea2269", size = 8431, upload-time = "2026-12-23T12:36:51.213Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/90/ce55c4da7520634c9ff1b871b7ce1e1cd3f637f99cdd780977b842586d0f/quality_graph_cli-0.2.12-py3-none-any.whl", hash = "sha256:d225e1a00bf3a43c08cf1456ee2036a78551ee37819fb558a421ba62678d36da", size = 8428, upload-time = "2026-12-24T12:25:04.119Z" },
 ]
 
 [[package]]
 name = "quality-graph-core"
-version = "0.2.11"
+version = "0.2.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -856,14 +856,14 @@ dependencies = [
     { name = "lupa" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/77/7a/97dcc2429406ff125b786cf884159e4b97245464edf4ace43186bda2c906/quality_graph_core-0.2.11.tar.gz", hash = "sha256:9e9902014f1fefbd33abac88659db7ddd341015c961c4133280b0c17d049d442", size = 30207, upload-time = "2026-12-23T12:36:02.472Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c4/73/9b115238de9cd286542a58fd1c94d9acbe57b1b52f3ed4303eba9f598c42/quality_graph_core-0.2.12.tar.gz", hash = "sha256:215b5d43376fc4ca55836c13cb61a4cd02609a182bd3fba06ec888880214afdc", size = 30206, upload-time = "2026-12-24T12:24:37.555Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/07/08995779bb2a3a83dd99a5e58751eee0ba011d2ec89dd89a7c680583e86d/quality_graph_core-0.2.11-py3-none-any.whl", hash = "sha256:1e8559fa487c289ef13570043a98a5e5be567188c74c70a1653e5decae441c99", size = 36626, upload-time = "2026-12-23T12:36:01.552Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/6a/3f0e1dafed2ce041cfac247437fbec1c03aa971352b734fefb29508fd7a3/quality_graph_core-0.2.12-py3-none-any.whl", hash = "sha256:cdc63338ab2aa1b4f87c1a9e29caf47e4ba4a6269b1e669406509909f2e139af", size = 36627, upload-time = "2026-12-24T12:24:36.48Z" },
 ]
 
 [[package]]
 name = "quality-graph-github"
-version = "0.2.11"
+version = "0.2.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
@@ -871,9 +871,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "quality-graph-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/73/b0/1cb9006f49aef55656f5bc7ec83b817b8370ef3201c6cdb7c0141c3636c1/quality_graph_github-0.2.11.tar.gz", hash = "sha256:7668c970a2abb4d4592482b4ed3c3a81406b3f421a38507f84445c91bfcac85b", size = 47096, upload-time = "2026-12-23T12:38:07.362Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/e7/23e38d7a2e89658194cb9de1650542436b56322c49da4c53c5cb842442cb/quality_graph_github-0.2.12.tar.gz", hash = "sha256:7165223ed1f97ed2f0ac944d496748679355659b8dac07cdcd6f6ba5f4d37a46", size = 47534, upload-time = "2026-12-24T12:25:07.245Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/da/8c9f77ed9c875ccd0072c8bd8e5cf1017cd788db3acc0a4be46b4ad45123/quality_graph_github-0.2.11-py3-none-any.whl", hash = "sha256:0f7eb53dc30063005520869b3cf1bcc798c998c88bdd84753e7fc287af09bb9d", size = 60133, upload-time = "2026-12-23T12:38:06.29Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/8a/0550ad91a2c4b56de392165a105c9df3b6ea43234a83ae349e2dbdf096e5/quality_graph_github-0.2.12-py3-none-any.whl", hash = "sha256:dfdb5a5f75c66fd76bba8b541105ff1c603222356106e4c1d5e9ea6ca3f0fecc", size = 60524, upload-time = "2026-12-24T12:25:06.164Z" },
 ]
 
 [[package]]
@@ -952,8 +952,8 @@ provides-extras = ["dev"]
 dev = [
     { name = "pytest", specifier = ">=8.3" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "quality-graph-cli", specifier = "==0.2.11" },
-    { name = "quality-graph-github", specifier = "==0.2.11" },
+    { name = "quality-graph-cli", specifier = "==0.2.12" },
+    { name = "quality-graph-github", specifier = "==0.2.12" },
     { name = "ruff", specifier = ">=0.17.4" },
 ]
 
