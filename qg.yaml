@@ -4,7 +4,7 @@ provider:
   configuration:
     default-branch: main
     runtime:
-      action: alchemmist/quality-graph@7f365677342b2b81ac66931a159fb13859f7c1d0
+      action: alchemmist/quality-graph@16acf2f73af9e1c89d61e20758efe26c7fd74c1e
       upload-artifact-action: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
 profiles:
   default:
