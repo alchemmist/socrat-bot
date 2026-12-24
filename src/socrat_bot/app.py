@@ -32,7 +32,7 @@ from socrat_bot.cards import add_link as add_link
 from socrat_bot.cards import replace_spi_link as replace_spi_link
 from socrat_bot.commands import COMMANDS, command_menu_loop, sync_owner_menu
 from socrat_bot.db import init_schema, session
-from socrat_bot import wishlists
+from socrat_bot import identity, wishlists
 from socrat_bot.delivery import (
     annotate_card,
     delivered_copies,
@@ -202,6 +202,9 @@ async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     arg = context.args[0] if context.args else ""
     with session() as db:
+        # Match delivery and confirmation lock order: identity before user.
+        if arg.startswith("wl_"):
+            text, markup = identity.prompt(db, user.id, arg[3:])
         person = ensure_user(db, user.id, user.username)
         person.private_start_ms = person.private_start_ms or wishlists.now()
         interests = {row.topic for row in person.interests if row.enabled}
@@ -210,12 +213,18 @@ async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if arg.startswith("link_"):
             outcome = consume_link(db, user.id, arg.removeprefix("link_"))
             text = "Link saved." if outcome == "linked" else "The code is invalid or already used."
-        else:
+        elif not arg.startswith("wl_"):
             text = _start_text(interests, approved)
+            connected = db.scalar(select(identity.IdentityLink.version).where(identity.IdentityLink.telegram_id == user.id))
+    if arg.startswith("wl_"):
+        await reply_text(update.message, text, operation=operation, reply_markup=markup)
+        return
     if arg.startswith("link_"):
         await reply_text(update.message, text, operation=operation)
         return
     keyboard = _start_keyboard(interests, approved)
+    if connected:
+        keyboard = InlineKeyboardMarkup([*keyboard.inline_keyboard, [InlineKeyboardButton("Disconnect Wishlist", callback_data="wl:remove:" + connected)]])
     await reply_text(update.message, text, operation=operation, reply_markup=keyboard)
     if owner and not await sync_owner_menu(context.bot, user.id):
         log.info("telegram commands failed")
@@ -657,6 +666,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     query = update.callback_query
     if query is None or query.data is None:
         return
+    if query.data.startswith("wl:") and query.data.count(":") == 2:
+        return await identity.callback(query)
     if query.data.startswith("rs:"):
         from .resend import run_callback
         await run_callback(query, context.bot)
@@ -1062,6 +1073,11 @@ async def lifespan(app: FastAPI):
 api = FastAPI(lifespan=lifespan)
 install(api)
 api.add_middleware(OperationalEvents, component="bot")
+
+
+@api.post("/internal/wishlists/account", include_in_schema=False)
+async def wishlist_account(request: Request):
+    return identity.signed_request(await request.body(), request.headers.get("x-wishlist-signature", ""), ptb.bot if ptb else None)
 
 
 @api.post("/internal/wishlists", include_in_schema=False)

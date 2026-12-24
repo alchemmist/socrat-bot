@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from telegram.error import Forbidden, RetryAfter, TelegramError
 
 from .db import session
-from .models import User, WishlistReceipt
+from .models import IdentityLink, User, WishlistReceipt
 
 ROOT = Path("/run/notify")
 DAY = 86400_000
@@ -30,20 +30,6 @@ class Event(BaseModel):
     sent: int
     owner: str | None = Field(default=None, min_length=1, max_length=256)
     title: str | None = Field(default=None, min_length=1, max_length=120)
-
-
-class Link(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    subject: str = Field(pattern=r"^[a-f0-9]{64}$")
-    telegram_id: int = Field(gt=0)
-    linked_ms: int = Field(gt=0)
-    private_start_ms: int | None = Field(default=None, gt=0)
-
-
-class Directory(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    expires_ms: int
-    links: list[Link]
 
 
 def authenticate(body, signature):
@@ -68,34 +54,21 @@ def authenticate(body, signature):
     return event
 
 
-def resolve(subject):
-    try:
-        directory = Directory.model_validate_json((ROOT / "links.json").read_bytes())
-    except (OSError, ValidationError):
-        raise HTTPException(503, "Identity unavailable") from None
-    if directory.expires_ms <= now():
-        raise HTTPException(503, "Identity expired")
-    matches = [link for link in directory.links if link.subject == subject]
-    if (
-        len(matches) == 1
-        and sum(link.telegram_id == matches[0].telegram_id for link in directory.links)
-        == 1
-    ):
-        return matches[0]
-    return None
-
-
 async def process(event, bot):
-    link = resolve(event.subject)
-    if not link or event.created < max(now() - DAY, link.linked_ms):
-        return {"status": "skipped"}
     with session() as db:
+        link = db.get(IdentityLink, event.subject, with_for_update=True)
+        if (
+            not link
+            or not link.telegram_id
+            or event.created < max(now() - DAY, link.linked_ms)
+        ):
+            return {"status": "skipped"}
         person = db.scalar(
             select(User).where(User.telegram_id == link.telegram_id).with_for_update()
         )
         if not person:
             return {"status": "skipped"}
-        started = link.private_start_ms or person.private_start_ms
+        started = person.private_start_ms
         if not started or started > event.created:
             return {"status": "skipped"}
         if not any(row.topic == "wishlists" for row in person.interests):
