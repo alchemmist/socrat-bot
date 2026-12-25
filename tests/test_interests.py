@@ -538,3 +538,12 @@ def test_telegram_pairing_handlers(interests_store):
     assert not identity.manage(status, None)["linked"]
     asyncio.run(app.on_callback(NS(callback_query=query), NS()))
     assert identity.manage(status, None)["linked"]
+
+    query.message.chat_id = user.id
+    query.data = "interest:wishlists:off"
+    asyncio.run(app.on_callback(NS(callback_query=query), NS()))
+    refreshed = query.edit_message_text.await_args.kwargs["reply_markup"]
+    query.data = refreshed.inline_keyboard[-1][0].callback_data
+    assert query.data.startswith("wl:remove:")
+    asyncio.run(app.on_callback(NS(callback_query=query), NS()))
+    assert not identity.manage(status, None)["linked"]
