@@ -46,6 +46,7 @@ def import_links(raw, approved_hash=None):
             )
         ):
             raise ValueError("Conflict")
+        locked = []
         for entry in sorted(snapshot.links, key=lambda item: item.telegram_id):
             if (
                 not timestamp - 86400000 <= entry.verified_ms <= timestamp
@@ -59,13 +60,19 @@ def import_links(raw, approved_hash=None):
             )
             if not user:
                 raise ValueError("Unknown user")
-            if approved_hash is not None:
+            locked.append((entry, user))
+        linked_ms = now()
+        if snapshot.expires_ms <= linked_ms:
+            raise ValueError("Expired")
+        if approved_hash is not None:
+            for entry, user in locked:
                 user.private_start_ms = user.private_start_ms or entry.private_start_ms
                 db.add(
                     IdentityLink(
                         subject=entry.subject,
                         telegram_id=entry.telegram_id,
-                        linked_ms=timestamp,
+                        linked_ms=linked_ms,
+                        remove_token=secrets.token_hex(16),
                         version=secrets.token_hex(16),
                     )
                 )

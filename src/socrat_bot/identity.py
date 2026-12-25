@@ -61,7 +61,14 @@ def clear(link):
     # Keep a version tombstone: a stale signed request cannot recreate a pairing.
     link.version = secrets.token_hex(16)
     link.digest = link.label = link.expires = link.candidate = None
-    link.telegram_id = link.linked_ms = None
+    link.telegram_id = link.linked_ms = link.remove_token = None
+
+
+def lock_preference_link(db, chat):
+    # Always lock identity before ensure_user, as in signed account actions.
+    return db.scalar(
+        select(IdentityLink).where(IdentityLink.telegram_id == chat).with_for_update()
+    )
 
 
 def person(db, chat):
@@ -149,9 +156,10 @@ def decide(chat, op, version):
     invalid = "This request is no longer available."
     try:
         with session() as db:
+            token = IdentityLink.remove_token if op == "remove" else IdentityLink.version
             link = db.scalar(
                 select(IdentityLink)
-                .where(IdentityLink.version == version)
+                .where(token == version)
                 .with_for_update()
             )
             if not link:
@@ -175,6 +183,7 @@ def decide(chat, op, version):
             if db.scalar(select(IdentityLink).where(IdentityLink.telegram_id == chat)):
                 return ALREADY_CONNECTED
             clear(link)
+            link.remove_token = secrets.token_hex(16)
             link.telegram_id = chat
             link.linked_ms = wishlists.now()
             if not any(row.topic == "wishlists" for row in user.interests):

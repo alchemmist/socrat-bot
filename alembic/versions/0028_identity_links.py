@@ -18,6 +18,7 @@ def upgrade():
             sa.ForeignKey("users.telegram_id"),
             unique=True,
         ),
+        sa.Column("remove_token", sa.String(32), unique=True),
         sa.Column("linked_ms", sa.BigInteger()),
         sa.Column("version", sa.String(32), unique=True, nullable=False),
         sa.Column("digest", sa.String(64), unique=True),

@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 import os
 import uuid
 from contextvars import ContextVar
@@ -312,12 +313,12 @@ def _person_keyboard(db, person) -> InlineKeyboardMarkup:
     keyboard = _start_keyboard(
         {row.topic for row in person.interests if row.enabled}, person.alerts_approved
     )
-    version = db.scalar(
-        select(identity.IdentityLink.version).where(identity.IdentityLink.telegram_id == person.telegram_id)
+    remove_token = db.scalar(
+        select(identity.IdentityLink.remove_token).where(identity.IdentityLink.telegram_id == person.telegram_id)
     )
-    if not version:
+    if not remove_token:
         return keyboard
-    disconnect = InlineKeyboardButton("Disconnect Wishlist", callback_data="wl:remove:" + version)
+    disconnect = InlineKeyboardButton("Disconnect Wishlist", callback_data="wl:remove:" + remove_token)
     return InlineKeyboardMarkup([*keyboard.inline_keyboard, [disconnect]])
 
 
@@ -705,10 +706,13 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await _request_alerts(query)
             return
         with session() as db:
+            link = identity.lock_preference_link(db, query.from_user.id) if topic == "wishlists" else None
             person = ensure_user(db, query.from_user.id, query.from_user.username)
             changed = person.interested_in(topic) != enabled
             if topic == "wishlists" and changed:
                 person.wishlist_since_ms = wishlists.now()
+                if link:
+                    link.version = secrets.token_hex(16)
             person.set_interest(topic, enabled)
             from .logic import audit
             if changed:

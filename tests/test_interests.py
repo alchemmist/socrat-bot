@@ -467,9 +467,11 @@ def test_pairing(interests_store, monkeypatch, tmp_path):
     other = run("connect", sub="b")
     open_link(2, other)
     assert "Already" in i.decide(2, "yes", other["version"])
+    with database.session() as db:
+        remove_token = db.get(i.IdentityLink, "a" * 64).remove_token
     off = run("disable", run()["version"])
     assert not off["enabled"]
-    assert "disconnected" in i.decide(2, "remove", off["version"])
+    assert "disconnected" in i.decide(2, "remove", remove_token)
     assert "Wishlist connected" in i.decide(2, "yes", other["version"])
     assert run("disconnect", run(sub="b")["version"], sub="b")["linked"] is False
     result = run("connect", run()["version"])
@@ -483,7 +485,7 @@ def test_pairing(interests_store, monkeypatch, tmp_path):
     assert not run("disconnect", run()["version"])["linked"]
 
 
-def test_legacy_pairing_preview(interests_store):
+def test_legacy_pairing_preview(interests_store, monkeypatch):
     import json
     from socrat_bot import import_links as legacy
 
@@ -512,9 +514,14 @@ def test_legacy_pairing_preview(interests_store):
     assert count == 1
     with pytest.raises(ValueError):
         legacy.import_links(raw, "wrong")
-    legacy.import_links(raw, digest)
+    with monkeypatch.context() as patch:
+        ticks = iter([now, now + 100])
+        patch.setattr(legacy, "now", lambda: next(ticks))
+        legacy.import_links(raw, digest)
     with database.session() as db:
-        assert db.get(legacy.IdentityLink, "a" * 64).telegram_id == 9
+        imported = db.get(legacy.IdentityLink, "a" * 64)
+        assert imported.telegram_id == 9 and imported.remove_token
+        assert imported.linked_ms == now + 100
         assert not ensure_user(db, 9).interested_in("wishlists")
     with pytest.raises(ValueError):
         legacy.import_links(raw, digest)
@@ -547,11 +554,19 @@ def test_telegram_pairing_handlers(interests_store):
     status = action.model_copy(update={"action": "status", "digest": None})
     assert not identity.manage(status, None)["linked"]
     asyncio.run(app.on_callback(NS(callback_query=query), NS()))
-    assert identity.manage(status, None)["linked"]
+    before = identity.manage(status, None)
+    assert before["linked"]
 
     query.message.chat_id = user.id
     query.data = "interest:wishlists:off"
     asyncio.run(app.on_callback(NS(callback_query=query), NS()))
+    from fastapi import HTTPException
+
+    stale = status.model_copy(update={"action": "enable", "version": before["version"]})
+    with pytest.raises(HTTPException) as conflict:
+        identity.manage(stale, None)
+    assert conflict.value.status_code == 409
+    assert not identity.manage(status, None)["enabled"]
     refreshed = query.edit_message_text.await_args.kwargs["reply_markup"]
     query.data = refreshed.inline_keyboard[-1][0].callback_data
     assert query.data.startswith("wl:remove:")

@@ -310,6 +310,7 @@ class IdentityLink(Base):
     __tablename__ = 'identity_links'
     subject: Mapped[str] = mapped_column(String(64), primary_key=True)
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey('users.telegram_id'), unique=True)
+    remove_token: Mapped[str | None] = mapped_column(String(32), unique=True)
     linked_ms: Mapped[int | None] = mapped_column(BigInteger)
     version: Mapped[str] = mapped_column(String(32), unique=True)
     digest: Mapped[str | None] = mapped_column(String(64), unique=True)
