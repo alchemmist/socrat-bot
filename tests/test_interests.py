@@ -470,6 +470,8 @@ def test_pairing(interests_store, monkeypatch, tmp_path):
     off = run("disable", run()["version"])
     assert not off["enabled"]
     assert "disconnected" in i.decide(2, "remove", off["version"])
+    assert "Wishlist connected" in i.decide(2, "yes", other["version"])
+    assert run("disconnect", run(sub="b")["version"], sub="b")["linked"] is False
     result = run("connect", run()["version"])
     open_link(2, result)
     clock += 600001
@@ -495,6 +497,14 @@ def test_legacy_pairing_preview(interests_store):
 
     with database.session() as db:
         ensure_user(db, 9).set_interest("wishlists", False)
+    import hashlib
+
+    batch = snapshot(entry, dict(entry, subject="b" * 64, telegram_id=10))
+    with pytest.raises(ValueError, match="Unknown user"):
+        legacy.import_links(batch, hashlib.sha256(batch).hexdigest())
+    with database.session() as db:
+        assert db.get(legacy.IdentityLink, entry["subject"]) is None
+        assert ensure_user(db, 9).private_start_ms is None
     raw = snapshot(entry)
     with pytest.raises(ValueError):
         legacy.import_links(snapshot(entry, entry))

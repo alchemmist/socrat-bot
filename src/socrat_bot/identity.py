@@ -123,6 +123,7 @@ def prompt(db, chat, token):
     )
     if (
         not link
+        or link.expires is None
         or link.expires <= wishlists.now()
         or link.candidate not in (None, chat)
     ):
@@ -139,6 +140,9 @@ def prompt(db, chat, token):
             ]
         ),
     )
+
+
+ALREADY_CONNECTED = "Already connected. Disconnect your other Wishlist via /start first."
 
 
 def decide(chat, op, version):
@@ -162,14 +166,15 @@ def decide(chat, op, version):
                 or op not in ("yes", "no")
             ):
                 return invalid
-            clear(link)
             if op == "no":
+                clear(link)
                 return "Connection cancelled."
             user = person(db, chat)
             if not user or not user.private_start_ms:
                 return invalid
             if db.scalar(select(IdentityLink).where(IdentityLink.telegram_id == chat)):
-                return "Already connected. Disconnect your other Wishlist via /start first."
+                return ALREADY_CONNECTED
+            clear(link)
             link.telegram_id = chat
             link.linked_ms = wishlists.now()
             if not any(row.topic == "wishlists" for row in user.interests):
@@ -188,5 +193,9 @@ async def callback(query):
         await query.answer("Private chat only.")
         return
     _, op, version = query.data.split(":", 2)
+    result = decide(query.from_user.id, op, version)
+    if result == ALREADY_CONNECTED:
+        await query.answer(result, show_alert=True)
+        return
     await query.answer()
-    await query.edit_message_text(decide(query.from_user.id, op, version))
+    await query.edit_message_text(result)
