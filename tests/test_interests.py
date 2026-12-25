@@ -370,17 +370,15 @@ def test_wishlist_boundaries(interests_store, monkeypatch, tmp_path):
     (tmp_path / "key").write_bytes(secret)
     subject = "a" * 64
     now = w.now() - 100
-    link = {"subject": subject, "telegram_id": 2, "linked_ms": now - 10}
-
-    def directory(*links):
-        (tmp_path / "links.json").write_text(
-            json.dumps({"expires_ms": now + 60000, "links": links})
-        )
-
-    directory(link)
     bot = AsyncMock()
     with database.session() as db:
         ensure_user(db, 2)
+        db.flush()
+        db.add(
+            w.IdentityLink(
+                subject=subject, telegram_id=2, linked_ms=now - 10, version="b" * 32
+            )
+        )
 
     def dispatch(key, **data):
         body = json.dumps(
@@ -392,10 +390,8 @@ def test_wishlist_boundaries(interests_store, monkeypatch, tmp_path):
         return asyncio.run(w.process(event, bot))["status"]
 
     assert dispatch("0") == "skipped"
-    link["private_start_ms"] = now - 1
-    directory(link, link)
-    assert dispatch("0") == "skipped"
-    directory(link)
+    with database.session() as db:
+        ensure_user(db, 2).private_start_ms = now - 1
     assert dispatch("0") == "initialized"
     gift = {"owner": "Alice", "title": "<Tea>"}
     assert dispatch("1", **gift) == "sent"
@@ -417,3 +413,162 @@ def test_wishlist_boundaries(interests_store, monkeypatch, tmp_path):
     assert dispatch("4") == "skipped"
     click(query("interest:wishlists:on", actor=2))
     assert dispatch("5", **gift) == "skipped"
+
+
+def test_pairing(interests_store, monkeypatch, tmp_path):
+    import hmac
+    from fastapi import HTTPException
+    from socrat_bot import identity as i, wishlists as w
+
+    monkeypatch.setattr(w, "ROOT", tmp_path)
+    key = b"p" * 32
+    (tmp_path / "pairing").write_bytes(key)
+    clock = w.now()
+    monkeypatch.setattr(w, "now", lambda: clock)
+
+    def run(action="status", version="", sub="a"):
+        import hashlib, secrets
+
+        token = secrets.token_urlsafe(32)
+        cmd = i.Action(
+            digest=hashlib.sha256(token.encode()).hexdigest()
+            if action == "connect"
+            else None,
+            subject=sub * 64,
+            label="Alice",
+            action=action,
+            version=version,
+            sent=clock,
+        )
+        body = cmd.model_dump_json().encode()
+        with pytest.raises(HTTPException):
+            i.authenticate(body, "forged")
+        return dict(
+            i.signed_request(
+                body, hmac.digest(key, body, "sha256").hex(), NS(username="DemoBot")
+            ),
+            token=token,
+        )
+
+    def open_link(chat, result):
+        with database.session() as db:
+            ensure_user(db, chat).private_start_ms = clock
+            return i.prompt(db, chat, result["token"])[1]
+
+    result = run("connect")
+    assert result["pending"] and not result["linked"]
+    assert open_link(2, result) and not open_link(3, result)
+    assert "no longer" in i.decide(3, "yes", result["version"])
+    assert not run()["linked"]
+    assert "connected" in i.decide(2, "yes", result["version"])
+    assert not open_link(2, result) and run()["enabled"]
+    with pytest.raises(HTTPException):
+        run("disconnect", result["version"])
+    other = run("connect", sub="b")
+    open_link(2, other)
+    assert "Already" in i.decide(2, "yes", other["version"])
+    with database.session() as db:
+        remove_token = db.get(i.IdentityLink, "a" * 64).remove_token
+    off = run("disable", run()["version"])
+    assert not off["enabled"]
+    assert "disconnected" in i.decide(2, "remove", remove_token)
+    assert "Wishlist connected" in i.decide(2, "yes", other["version"])
+    assert run("disconnect", run(sub="b")["version"], sub="b")["linked"] is False
+    result = run("connect", run()["version"])
+    open_link(2, result)
+    clock += 600001
+    assert "no longer" in i.decide(2, "yes", result["version"])
+    result = run("connect", run()["version"])
+    open_link(2, result)
+    i.decide(2, "yes", result["version"])
+    assert run()["linked"] and not run()["enabled"]
+    assert not run("disconnect", run()["version"])["linked"]
+
+
+def test_legacy_pairing_preview(interests_store, monkeypatch):
+    import json
+    from socrat_bot import import_links as legacy
+
+    now = legacy.now()
+    entry = dict(
+        subject="a" * 64, telegram_id=9, verified_ms=now, private_start_ms=now - 1
+    )
+
+    def snapshot(*links):
+        return json.dumps(dict(expires_ms=now + 60000, links=links)).encode()
+
+    with database.session() as db:
+        ensure_user(db, 9).set_interest("wishlists", False)
+    import hashlib
+
+    batch = snapshot(entry, dict(entry, subject="b" * 64, telegram_id=10))
+    with pytest.raises(ValueError, match="Unknown user"):
+        legacy.import_links(batch, hashlib.sha256(batch).hexdigest())
+    with database.session() as db:
+        assert db.get(legacy.IdentityLink, entry["subject"]) is None
+        assert ensure_user(db, 9).private_start_ms is None
+    raw = snapshot(entry)
+    with pytest.raises(ValueError):
+        legacy.import_links(snapshot(entry, entry))
+    count, digest = legacy.import_links(raw)
+    assert count == 1
+    with pytest.raises(ValueError):
+        legacy.import_links(raw, "wrong")
+    with monkeypatch.context() as patch:
+        ticks = iter([now, now + 100])
+        patch.setattr(legacy, "now", lambda: next(ticks))
+        legacy.import_links(raw, digest)
+    with database.session() as db:
+        imported = db.get(legacy.IdentityLink, "a" * 64)
+        assert imported.telegram_id == 9 and imported.remove_token
+        assert imported.linked_ms == now + 100
+        assert not ensure_user(db, 9).interested_in("wishlists")
+    with pytest.raises(ValueError):
+        legacy.import_links(raw, digest)
+
+
+def test_telegram_pairing_handlers(interests_store):
+    import hashlib
+    from socrat_bot import identity, wishlists
+
+    action = identity.Action(
+        subject="d" * 64,
+        label="Example",
+        action="connect",
+        version="",
+        digest=hashlib.sha256(b"example").hexdigest(),
+        sent=wishlists.now(),
+    )
+    identity.manage(action, "DemoBot")
+    user = NS(id=77, username="sample")
+    update = NS(effective_user=user, effective_chat=NS(id=user.id), message=AsyncMock())
+    asyncio.run(app.on_start(update, NS(args=["wl_example"])))
+    markup = update.message.reply_text.await_args.kwargs["reply_markup"]
+    query = NS(
+        from_user=user,
+        message=NS(chat=NS(id=77, type="private")),
+        data=markup.inline_keyboard[0][0].callback_data,
+        answer=AsyncMock(),
+        edit_message_text=AsyncMock(),
+    )
+    status = action.model_copy(update={"action": "status", "digest": None})
+    assert not identity.manage(status, None)["linked"]
+    asyncio.run(app.on_callback(NS(callback_query=query), NS()))
+    before = identity.manage(status, None)
+    assert before["linked"]
+
+    query.message.chat_id = user.id
+    query.data = "interest:wishlists:off"
+    asyncio.run(app.on_callback(NS(callback_query=query), NS()))
+    from fastapi import HTTPException
+
+    stale = status.model_copy(update={"action": "enable", "version": before["version"]})
+    with pytest.raises(HTTPException) as conflict:
+        identity.manage(stale, None)
+    assert conflict.value.status_code == 409
+    assert not identity.manage(status, None)["enabled"]
+    refreshed = query.edit_message_text.await_args.kwargs["reply_markup"]
+    query.data = refreshed.inline_keyboard[-1][0].callback_data
+    assert query.data.startswith("wl:remove:")
+    asyncio.run(app.on_callback(NS(callback_query=query), NS()))
+    assert not identity.manage(status, None)["linked"]

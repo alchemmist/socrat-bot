@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 import os
 import uuid
 from contextvars import ContextVar
@@ -32,7 +33,7 @@ from socrat_bot.cards import add_link as add_link
 from socrat_bot.cards import replace_spi_link as replace_spi_link
 from socrat_bot.commands import COMMANDS, command_menu_loop, sync_owner_menu
 from socrat_bot.db import init_schema, session
-from socrat_bot import wishlists
+from socrat_bot import identity, wishlists
 from socrat_bot.delivery import (
     annotate_card,
     delivered_copies,
@@ -202,6 +203,9 @@ async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     arg = context.args[0] if context.args else ""
     with session() as db:
+        # Match delivery and confirmation lock order: identity before user.
+        if arg.startswith("wl_"):
+            text, markup = identity.prompt(db, user.id, arg[3:])
         person = ensure_user(db, user.id, user.username)
         person.private_start_ms = person.private_start_ms or wishlists.now()
         interests = {row.topic for row in person.interests if row.enabled}
@@ -210,12 +214,15 @@ async def on_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if arg.startswith("link_"):
             outcome = consume_link(db, user.id, arg.removeprefix("link_"))
             text = "Link saved." if outcome == "linked" else "The code is invalid or already used."
-        else:
+        elif not arg.startswith("wl_"):
             text = _start_text(interests, approved)
+            keyboard = _person_keyboard(db, person)
+    if arg.startswith("wl_"):
+        await reply_text(update.message, text, operation=operation, reply_markup=markup)
+        return
     if arg.startswith("link_"):
         await reply_text(update.message, text, operation=operation)
         return
-    keyboard = _start_keyboard(interests, approved)
     await reply_text(update.message, text, operation=operation, reply_markup=keyboard)
     if owner and not await sync_owner_menu(context.bot, user.id):
         log.info("telegram commands failed")
@@ -300,6 +307,19 @@ def _start_keyboard(interests: set[str], approved: bool) -> InlineKeyboardMarkup
         # Explicit target state makes repeated delivery of the same callback safe.
         rows.append([InlineKeyboardButton(f"{marker} {item.label}{suffix}", callback_data=f"interest:{item.key}:{'off' if enabled else 'on'}")])
     return InlineKeyboardMarkup(rows)
+
+
+def _person_keyboard(db, person) -> InlineKeyboardMarkup:
+    keyboard = _start_keyboard(
+        {row.topic for row in person.interests if row.enabled}, person.alerts_approved
+    )
+    remove_token = db.scalar(
+        select(identity.IdentityLink.remove_token).where(identity.IdentityLink.telegram_id == person.telegram_id)
+    )
+    if not remove_token:
+        return keyboard
+    disconnect = InlineKeyboardButton("Disconnect Wishlist", callback_data="wl:remove:" + remove_token)
+    return InlineKeyboardMarkup([*keyboard.inline_keyboard, [disconnect]])
 
 
 def _person_label(user) -> str:
@@ -536,11 +556,11 @@ async def _request_alerts(query) -> None:
         person.interested_in_alerts = True
         approved = person.alerts_approved
         text = _start_text({row.topic for row in person.interests if row.enabled}, bool(approved))
-        markup = _start_keyboard({row.topic for row in person.interests if row.enabled}, bool(approved))
+        markup = _person_keyboard(db, person)
         if approved:
             person.interested_in_alerts = True
             text = _start_text({row.topic for row in person.interests if row.enabled}, True)
-            markup = _start_keyboard({row.topic for row in person.interests if row.enabled}, True)
+            markup = _person_keyboard(db, person)
         targets = [(owner.telegram_id, owner.username) for owner in owners(db)] if not approved and not already_selected else []
     if approved:
         await _edit_interests(query, text, markup)
@@ -657,6 +677,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     query = update.callback_query
     if query is None or query.data is None:
         return
+    if query.data.startswith("wl:") and query.data.count(":") == 2:
+        return await identity.callback(query)
     if query.data.startswith("rs:"):
         from .resend import run_callback
         await run_callback(query, context.bot)
@@ -684,16 +706,19 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await _request_alerts(query)
             return
         with session() as db:
+            link = identity.lock_preference_link(db, query.from_user.id) if topic == "wishlists" else None
             person = ensure_user(db, query.from_user.id, query.from_user.username)
             changed = person.interested_in(topic) != enabled
             if topic == "wishlists" and changed:
                 person.wishlist_since_ms = wishlists.now()
+                if link:
+                    link.version = secrets.token_hex(16)
             person.set_interest(topic, enabled)
             from .logic import audit
             if changed:
                 audit(db, str(query.from_user.id), "interest.changed", {"topic": topic, "enabled": enabled})
             text = _start_text({row.topic for row in person.interests if row.enabled}, person.alerts_approved)
-            markup = _start_keyboard({row.topic for row in person.interests if row.enabled}, person.alerts_approved)
+            markup = _person_keyboard(db, person)
         await query.answer()
         try:
             await query.edit_message_text(text, reply_markup=markup)
@@ -755,7 +780,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         with session() as db:
             person = ensure_user(db, query.from_user.id, query.from_user.username)
             person.interested_in_alerts = False
-            markup = _start_keyboard({row.topic for row in person.interests if row.enabled}, person.alerts_approved)
+            markup = _person_keyboard(db, person)
         await query.edit_message_text("You are unsubscribed from alerts. You can subscribe again at any time.", reply_markup=markup)
         return
     if query.data == "al:yes":
@@ -775,7 +800,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         with session() as db:
             person = mark_vpn(db, query.from_user.id, query.from_user.username)
             text = _start_text({row.topic for row in person.interests if row.enabled}, person.alerts_approved)
-            keyboard = _start_keyboard({row.topic for row in person.interests if row.enabled}, person.alerts_approved)
+            keyboard = _person_keyboard(db, person)
             schedule_action_event({"event": "vpn.opt_in", "telegram_id": person.telegram_id, "username": person.username})
         try:
             await query.edit_message_text(text, reply_markup=keyboard)
@@ -1062,6 +1087,11 @@ async def lifespan(app: FastAPI):
 api = FastAPI(lifespan=lifespan)
 install(api)
 api.add_middleware(OperationalEvents, component="bot")
+
+
+@api.post("/internal/wishlists/account", include_in_schema=False)
+async def wishlist_account(request: Request):
+    return identity.signed_request(await request.body(), request.headers.get("x-wishlist-signature", ""), ptb.bot if ptb else None)
 
 
 @api.post("/internal/wishlists", include_in_schema=False)
@@ -1455,7 +1485,7 @@ async def on_unsubscribe(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     with session() as db:
         person = ensure_user(db, update.effective_user.id, update.effective_user.username)
         person.interested_in_alerts = False
-        markup = _start_keyboard({row.topic for row in person.interests if row.enabled}, person.alerts_approved)
+        markup = _person_keyboard(db, person)
     await update.effective_message.reply_text(
         "You are unsubscribed from alerts. You can subscribe again at any time.",
         reply_markup=markup,
